@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>超進化株トレード</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.4.4/lz-string.min.js"></script>
+<style>
+body{
+  margin:0;
+  font-family:Arial;
+  background:#0f172a;
+  color:white;
+  overflow:hidden;
+}
+header{
+  background:#111827;
+  padding:10px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+}
+.topbar{
+  display:flex;
+  gap:12px;
+  align-items:center;
+}
+.container{
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  grid-template-rows:repeat(3,1fr);
+  gap:8px;
+  padding:8px;
+  height:calc(100vh - 140px);
+}
+.card{
+  background:#1e293b;
+  border-radius:10px;
+  padding:8px;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  position:relative;
+  overflow:hidden;
+}
+canvas{height:60px !important;}
+.tradeBtn{
+  padding:8px;
+  font-size:14px;
+  width:60px;
+  border:none;
+  border-radius:8px;
+  cursor:pointer;
+}
+.buy{background:#2563eb;color:white;}
+.sell{background:#dc2626;color:white;}
+.positive{color:#22c55e;}
+.negative{color:#ef4444;}
+.boss{
+  border:2px solid red;
+  box-shadow:0 0 20px red;
+}
+.stockNews{
+  position:absolute;
+  top:30%;
+  left:0;
+  width:100%;
+  text-align:center;
+  font-size:22px;
+  font-weight:bold;
+  pointer-events:none;
+  animation:fade 2s forwards;
+}
+@keyframes fade{
+  0%{opacity:1;transform:scale(1.2);}
+  100%{opacity:0;transform:scale(1);}
+}
+.topbar button {
+  font-size:18px;
+  padding:4px 12px;
+  border-radius:8px;
+  background:#f59e0b;
+  border:none;
+  color:white;
+  cursor:pointer;
+  transition:0.2s;
+}
+.topbar button:hover{background:#d97706;}
+/* ショップ用 */
+#shopScreen{
+  display:none;
+  padding:20px;
+}
+.shopItem{
+  background:#1e293b;
+  padding:12px;
+  margin:8px 0;
+  border-radius:8px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+}
+.shopItem button{
+  background:#2563eb;
+  color:white;
+  border:none;
+  padding:6px 12px;
+  border-radius:6px;
+  cursor:pointer;
+}
+.shopItem button:hover{background:#1e40af;}
+</style>
+</head>
+<body>
+<header>
+  <div>📈 超進化株トレード</div>
+  <div class="topbar" id="mainTopbar">
+    <div id="money">¥10,000</div>
+    <select id="leverage">
+      <option value="1">×1</option>
+      <option value="2">×2</option>
+      <option value="5">×5</option>
+    </select>
+    <button onclick="openShopScreen()">🛒 ショップ</button>
+    <button onclick="saveGame()">💾</button>
+    <button onclick="loadGame()">📂</button>
+  </div>
+</header>
+
+<!-- メイン画面 -->
+<div class="container" id="stocksContainer"></div>
+
+<!-- ショップ画面 -->
+<div id="shopScreen">
+  <h2>ショップ</h2>
+  <div id="shopItems"></div>
+  <button onclick="closeShopScreen()">戻る</button>
+</div>
+
+<script>
+let money=10000;
+let bossStock=null;
+let ownedTitles=[];
+let activeTitle=null;
+
+const titles=[
+  {name:"🥉 ブロンズ", price:5000, bg:"#3f2a1f", stockBoost:0.15, profitBoost:1},
+  {name:"🥈 シルバー", price:15000, bg:"#c0c0c0", stockBoost:0.20, profitBoost:1},
+  {name:"🥇 ゴールド", price:40000, bg:"#ffd700", stockBoost:0.40, profitBoost:1},
+  {name:"💎 マスタリー", price:80000, bg:"#7c3aed", stockBoost:0.60, profitBoost:1},
+  {name:"🌈 MAX", price:200000, bg:"rainbow", stockBoost:2.00, profitBoost:1.05}
+];
+
+const names=["トヨタ","ソニー","任天堂","Apple","Tesla","NVIDIA"];
+
+class Stock{
+  constructor(name){
+    this.name=name;
+    this.price=500+Math.random()*500;
+    this.history=[this.price];
+    this.shares=0;
+    this.avg=0;
+    this.trend=0;
+    this.trendTimer=0;
+    this.eventTimer=0;
+    this.eventPower=0;
+    this.create();
+  }
+  create(){
+    this.card=document.createElement("div");
+    this.card.className="card";
+    this.card.innerHTML=`
+      <div><b>${this.name}</b> ¥<span class="p"></span></div>
+      <canvas></canvas>
+      <div>株:<span class="s">0</span></div>
+      <div>損益:<span class="profit">-</span></div>
+      <input type="number" value="1" min="1">
+      <div>
+        <button class="tradeBtn buy">買</button>
+        <button class="tradeBtn sell">売</button>
+      </div>`;
+    document.getElementById("stocksContainer").appendChild(this.card);
+    this.p=this.card.querySelector(".p");
+    this.s=this.card.querySelector(".s");
+    this.profitEl=this.card.querySelector(".profit");
+    this.qty=this.card.querySelector("input");
+    this.card.querySelector(".buy").onclick=()=>this.buy();
+    this.card.querySelector(".sell").onclick=()=>this.sell();
+    const ctx=this.card.querySelector("canvas").getContext("2d");
+    this.chart=new Chart(ctx,{
+      type:"line",
+      data:{labels:[0],datasets:[{data:[this.price],borderWidth:2,tension:0.3}]},
+      options:{animation:false,plugins:{legend:{display:false}},scales:{x:{display:false},y:{display:false}}}
+    });
+  }
+  showStockNews(text){
+    let n=document.createElement("div");
+    n.className="stockNews";
+    n.innerText=text;
+    this.card.appendChild(n);
+    setTimeout(()=>n.remove(),2000);
+  }
+  update(){
+    let change=(Math.random()-0.4)*40;
+    if(this.trendTimer>0){change+=this.trend; this.trendTimer--;}
+    else if(Math.random()<0.15){this.trend=(Math.random()<0.5?-1:1)*(40+Math.random()*60);this.trendTimer=2;}
+    if(this.eventTimer>0){change+=this.eventPower;this.eventTimer--;}
+    else if(Math.random()<0.02){this.eventPower=(Math.random()<0.5?-1:1)*(100+Math.random()*200);this.eventTimer=2;this.showStockNews(this.eventPower>0?"🚀急騰！":"💥暴落！");}
+    if(this===bossStock){change*=2.5;}
+    this.price=Math.max(50,this.price+change);
+    if(activeTitle)this.price*=(1+activeTitle.stockBoost*0.01);
+    this.history.push(this.price);
+    if(this.history.length>20)this.history.shift();
+  }
+  render(){
+    this.p.innerText=Math.floor(this.price);
+    this.s.innerText=this.shares;
+    this.chart.data.labels=this.history.map((_,i)=>i);
+    this.chart.data.datasets[0].data=this.history;
+    this.chart.update();
+    if(this.shares>0){
+      let lev=parseInt(document.getElementById("leverage").value);
+      let diff=(this.price-this.avg)*this.shares*lev*(activeTitle?activeTitle.profitBoost:1);
+      let percent=((this.price-this.avg)/this.avg)*100*lev*(activeTitle?activeTitle.profitBoost:1);
+      this.profitEl.innerText=percent.toFixed(1)+"% (¥"+Math.floor(diff)+")";
+      this.profitEl.className=percent>=0?"positive":"negative";
+    }else{this.profitEl.innerText="-";}
+  }
+  buy(){
+    let q=parseInt(this.qty.value);
+    let cost=this.price*q;
+    if(money>=cost){
+      money-=cost;
+      this.avg=(this.avg*this.shares+this.price*q)/(this.shares+q);
+      this.shares+=q;
+      updateMoney();
+    }
+  }
+  sell(){
+    let q=parseInt(this.qty.value);
+    if(this.shares>=q){
+      money+=this.price*q;
+      this.shares-=q;
+      if(this.shares==0)this.avg=0;
+      updateMoney();
+    }
+  }
+}
+
+const stocks=names.map(n=>new Stock(n));
+
+function updateMoney(){document.getElementById("money").innerText="¥"+Math.floor(money);}
+
+function newsEvent(){
+  let s=stocks[Math.floor(Math.random()*6)];
+  let r=Math.random();
+  if(r<0.5){s.price*=1.4;s.showStockNews("🚀政府支援！");}
+  else{s.price*=0.6;s.showStockNews("🔥不祥事！");}
+}
+function spawnBoss(){
+  bossStock=stocks[Math.floor(Math.random()*6)];
+  bossStock.card.classList.add("boss");
+  bossStock.showStockNews("👹ボス出現！");
+  setTimeout(()=>{bossStock.card.classList.remove("boss");bossStock=null;},15000);
+}
+function dividend(){
+  money+=3000+Math.random()*3000;
+  updateMoney();
+  let s=stocks[Math.floor(Math.random()*6)];
+  s.showStockNews("🎁配当！");
+}
+function loop(){
+  stocks.forEach(s=>{s.update();s.render();});
+  if(Math.random()<0.01)newsEvent();
+  if(Math.random()<0.005)spawnBoss();
+  if(Math.random()<0.008)dividend();
+}
+setInterval(loop,1000);
+updateMoney();
+
+// ====== ショップ画面 ======
+function openShopScreen(){
+  document.getElementById("stocksContainer").style.display="none";
+  document.getElementById("shopScreen").style.display="block";
+  renderShopItems();
+}
+function closeShopScreen(){
+  document.getElementById("shopScreen").style.display="none";
+  document.getElementById("stocksContainer").style.display="grid";
+}
+function renderShopItems(){
+  const shopDiv=document.getElementById("shopItems");
+  shopDiv.innerHTML="";
+  titles.forEach(t=>{
+    const div=document.createElement("div");
+    div.className="shopItem";
+    div.innerHTML=`<span>${t.name} ¥${t.price}</span>`;
+    const btn=document.createElement("button");
+    btn.innerText="購入";
+    btn.onclick=()=>buyTitle(t);
+    div.appendChild(btn);
+    shopDiv.appendChild(div);
+  });
+}
+function buyTitle(t){
+  if(money<t.price){alert("お金が足りません"); return;}
+  money-=t.price;
+  ownedTitles.push(t);
+  activeTitle=t;
+  updateMoney();
+  applyTitle(t);
+  alert(t.name+" を購入＆装備しました！");
+}
+
+// 背景適用
+function applyTitle(t){
+  if(t.bg==="rainbow"){document.body.style.background="linear-gradient(45deg,red,orange,yellow,green,blue,purple)";}
+  else{document.body.style.background=t.bg;}
+}
+
+// ====== セーブ・ロード ======
+function saveGame(){
+  const data={
+    money,
+    stocks:stocks.map(s=>({name:s.name,price:s.price,shares:s.shares,avg:s.avg,history:s.history})),
+    activeTitle:activeTitle?activeTitle.name:null
+  };
+  const code=LZString.compressToBase64(JSON.stringify(data));
+  prompt("このコードをコピーして保存してください",code);
+}
+function loadGame(){
+  const code=prompt("セーブコードを入力してください");
+  if(!code)return;
+  try{
+    const data=JSON.parse(LZString.decompressFromBase64(code));
+    money=data.money;
+    data.stocks.forEach((s,i)=>{
+      stocks[i].price=s.price;
+      stocks[i].shares=s.shares;
+      stocks[i].avg=s.avg;
+      stocks[i].history=s.history;
+    });
+    if(data.activeTitle){
+      const t=titles.find(tt=>tt.name===data.activeTitle);
+      if(t){activeTitle=t;applyTitle(t);}
+    }
+    updateMoney();
+    alert("ロード成功！");
+  }catch(e){alert("無効なコードです！");}
+}
+</script>
+</body>
+</html>
